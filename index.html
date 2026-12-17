@@ -45,6 +45,12 @@
 
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
+    html, body {
+      width: 100%;
+      max-width: 100%;
+      overflow-x: clip;
+    }
+
     body {
       margin: 0;
       background: var(--bg);
@@ -134,12 +140,15 @@
        TOP HEADER
        ========================================= */
     .page-header {
-      background: rgba(244, 249, 246, 0.94);
+      width: 100%;
+      background: rgba(244, 249, 246, 0.96);
       backdrop-filter: blur(10px);
       -webkit-backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--line);
       position: sticky;
       top: 0;
+      left: 0;
+      right: 0;
       z-index: 35;
       padding-top: env(safe-area-inset-top, 0px);
     }
@@ -355,14 +364,16 @@
     }
 
     @media (max-width: 1020px) {
-      .header-inner { padding: 14px 16px 10px; }
+      .header-inner { padding: 14px 16px 10px; max-width: 100%; }
       .page-title { font-size: 19px; }
-      .mobile-nav { display: flex; }
+      .mobile-nav { display: flex; max-width: 100%; }
       .main-grid {
-        grid-template-columns: 1fr;
-        padding: 14px 16px 64px;
+        grid-template-columns: minmax(0, 1fr);
+        padding: 14px 14px 64px;
         gap: 16px;
+        max-width: 100%;
       }
+      .right-col, .panel-card { min-width: 0; max-width: 100%; }
       .panel-card { padding: 16px; }
       body[data-mview="timeline"] .right-col { display: none; }
       body[data-mview="todos"] #timelineSection,
@@ -378,6 +389,7 @@
       .timeline-list { padding-left: 20px; }
       .timeline-list::before { left: 5px; }
       .node-dot { left: -19px; width: 9px; height: 9px; }
+      .event-memo-preview, .note-card-body, .drawer-box, .event-title { overflow-wrap: anywhere; word-break: break-word; }
       .form-grid { grid-template-columns: 1fr; }
       .form-field input, .form-field select, .form-field textarea, .lock-input { font-size: 16px; }
     }
@@ -1114,7 +1126,6 @@
             </button>
             <div class="section-header-right">
               <span class="count-pill" id="todoTotalPill">0 / 0</span>
-              <button type="button" class="btn-sm-primary" id="btnAddTodo">＋ 新增</button>
             </div>
           </div>
           <div class="panel-body" id="todoGroups"></div>
@@ -1129,7 +1140,6 @@
             </button>
             <div class="section-header-right">
               <span class="count-pill" id="notesTotalPill">0 則</span>
-              <button type="button" class="btn-sm-primary" id="btnAddNote">＋ 新增</button>
             </div>
           </div>
           <div class="panel-body">
@@ -1859,9 +1869,10 @@
     document.getElementById('toggleHidePast').addEventListener('change', e => { hidePast = e.target.checked; renderTimeline(); });
     document.getElementById('toggleOnlyScheduled').addEventListener('change', e => { onlyScheduled = e.target.checked; renderTimeline(); });
 
-    document.getElementById('btnAddGlobal').addEventListener('click', () => openModal('itinerary'));
-    document.getElementById('btnAddTodo').addEventListener('click', () => openModal('todos'));
-    document.getElementById('btnAddNote').addEventListener('click', () => openModal('notes'));
+    document.getElementById('btnAddGlobal').addEventListener('click', () => {
+      const mview = document.body.getAttribute('data-mview');
+      openModal(mview === 'todos' ? 'todos' : mview === 'notes' ? 'notes' : 'itinerary');
+    });
 
     // Sync badge click -> pull latest
     document.getElementById('syncBadge').addEventListener('click', async () => {
