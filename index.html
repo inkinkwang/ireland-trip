@@ -701,10 +701,52 @@
       box-shadow: var(--shadow-item);
       cursor: pointer;
       transition: box-shadow 0.15s, border-color 0.15s;
+      user-select: none;
     }
     .todo-card:hover { border-color: #a8d2bc; box-shadow: 0 3px 10px rgba(20, 77, 57, 0.08); }
     .todo-card.is-done { opacity: 0.65; }
     .todo-card.is-done .todo-name { text-decoration: line-through; }
+
+    .drag-handle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 28px;
+      margin-left: -4px;
+      color: #a3b6ab;
+      font-size: 14px;
+      letter-spacing: -1px;
+      cursor: grab;
+      touch-action: none;
+      flex-shrink: 0;
+      border-radius: 6px;
+    }
+    .drag-handle:hover { background: var(--mint-pill); color: var(--brand); }
+    .drag-handle:active { cursor: grabbing; }
+
+    .todo-card.drag-placeholder {
+      background: rgba(30, 106, 79, 0.08);
+      border: 1.5px dashed var(--brand);
+      box-shadow: none;
+      opacity: 1;
+    }
+    .todo-card.drag-placeholder > * { visibility: hidden; }
+
+    .todo-drag-ghost {
+      position: fixed;
+      z-index: 200;
+      pointer-events: none;
+      box-shadow: 0 14px 32px rgba(14, 42, 28, 0.22);
+      border: 1.5px solid var(--brand);
+      transform: scale(1.02);
+      opacity: 0.96;
+      margin: 0;
+    }
+
+    .todo-group.drag-over {
+      box-shadow: inset 0 0 0 2px rgba(30, 106, 79, 0.35);
+    }
 
     .todo-card-left { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
     .todo-name { font-size: 13.8px; font-weight: 700; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1536,8 +1578,9 @@
         const doneCount = items.filter(x => x.status === '已完成').length;
 
         const cardsHtml = items.map(item => `
-          <div class="todo-card ${item.status === '已完成' ? 'is-done' : ''}" data-open-td="${item.id}">
+          <div class="todo-card ${item.status === '已完成' ? 'is-done' : ''}" data-open-td="${item.id}" data-td-id="${item.id}">
             <div class="todo-card-left">
+              <span class="drag-handle" title="按住拖曳調整順序或跨分組移動" aria-label="拖曳排序">⋮⋮</span>
               ${renderCatPill(item.category)}
               <span class="todo-name" title="${esc(item.title)}">${esc(item.title)}</span>
             </div>
@@ -1548,7 +1591,7 @@
           </div>
         `).join('');
 
-        return `<div class="todo-group">
+        return `<div class="todo-group" data-group-prio="${g.key}">
           <div class="group-head">
             <span class="group-label">
               <span class="group-dot" style="background:${g.dot}"></span>
@@ -1556,8 +1599,8 @@
             </span>
             <span class="group-count">${doneCount} / ${items.length}</span>
           </div>
-          <div class="todo-list">
-            ${cardsHtml || `<div style="font-size:12.5px;color:var(--fg-muted);padding:6px 4px">尚無項目</div>`}
+          <div class="todo-list" data-list-prio="${g.key}">
+            ${cardsHtml || `<div class="todo-empty-slot" style="font-size:12.5px;color:var(--fg-muted);padding:6px 4px">尚無項目（可拖曳項目到此分組）</div>`}
           </div>
         </div>`;
       }).join('');
@@ -2185,6 +2228,142 @@
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') { closeModal(); closeDrawer(); }
     });
+
+    // =========================================================
+    // POINTER DRAG & DROP REORDERING (Mac Mouse + iPhone/iPad Touch)
+    // =========================================================
+    let dragCtx = null;
+    let suppressClickUntil = 0;
+
+    document.getElementById('todoGroups').addEventListener('pointerdown', e => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (e.target.closest('.status-pill')) return;
+      const card = e.target.closest('.todo-card');
+      if (!card) return;
+      const isHandle = !!e.target.closest('.drag-handle');
+      // On touch devices, only start drag from the ⋮⋮ handle so vertical page scrolling stays natural
+      if (e.pointerType !== 'mouse' && !isHandle) return;
+
+      const rect = card.getBoundingClientRect();
+      dragCtx = {
+        pointerId: e.pointerId,
+        id: card.dataset.tdId,
+        card,
+        startX: e.clientX,
+        startY: e.clientY,
+        offsetX: e.clientX - rect.left,
+        offsetY: e.clientY - rect.top,
+        width: rect.width,
+        height: rect.height,
+        started: false,
+        ghost: null,
+        origPrio: card.closest('.todo-list')?.dataset.listPrio || ''
+      };
+      if (isHandle) {
+        e.preventDefault();
+        startTodoDrag(e);
+      }
+    });
+
+    function startTodoDrag(e) {
+      if (!dragCtx || dragCtx.started) return;
+      dragCtx.started = true;
+      const { card, width, offsetX, offsetY } = dragCtx;
+      const ghost = card.cloneNode(true);
+      ghost.classList.add('todo-drag-ghost');
+      ghost.style.width = `${width}px`;
+      ghost.style.left = `${e.clientX - offsetX}px`;
+      ghost.style.top = `${e.clientY - offsetY}px`;
+      document.body.appendChild(ghost);
+      dragCtx.ghost = ghost;
+      card.classList.add('drag-placeholder');
+      document.body.style.userSelect = 'none';
+    }
+
+    document.addEventListener('pointermove', e => {
+      if (!dragCtx || e.pointerId !== dragCtx.pointerId) return;
+      if (!dragCtx.started) {
+        if (Math.hypot(e.clientX - dragCtx.startX, e.clientY - dragCtx.startY) < 6) return;
+        startTodoDrag(e);
+      }
+      e.preventDefault();
+      dragCtx.ghost.style.left = `${e.clientX - dragCtx.offsetX}px`;
+      dragCtx.ghost.style.top = `${e.clientY - dragCtx.offsetY}px`;
+
+      // Highlight target priority group & move placeholder to exact drop spot
+      const groups = document.querySelectorAll('.todo-group');
+      let targetList = null;
+      groups.forEach(g => {
+        const r = g.getBoundingClientRect();
+        const inside = e.clientY >= r.top - 10 && e.clientY <= r.bottom + 10 && e.clientX >= r.left - 30 && e.clientX <= r.right + 30;
+        g.classList.toggle('drag-over', inside);
+        if (inside) targetList = g.querySelector('.todo-list');
+      });
+
+      if (targetList) {
+        const emptySlot = targetList.querySelector('.todo-empty-slot');
+        if (emptySlot) emptySlot.remove();
+        const siblings = [...targetList.querySelectorAll('.todo-card:not(.drag-placeholder)')];
+        let insertBeforeEl = null;
+        for (const sib of siblings) {
+          const r = sib.getBoundingClientRect();
+          if (e.clientY < r.top + r.height / 2) {
+            insertBeforeEl = sib;
+            break;
+          }
+        }
+        if (insertBeforeEl) targetList.insertBefore(dragCtx.card, insertBeforeEl);
+        else targetList.appendChild(dragCtx.card);
+      }
+    }, { passive: false });
+
+    function finishTodoDrag(e) {
+      if (!dragCtx || (e && e.pointerId !== dragCtx.pointerId)) return;
+      const ctx = dragCtx;
+      dragCtx = null;
+      document.querySelectorAll('.todo-group.drag-over').forEach(g => g.classList.remove('drag-over'));
+      document.body.style.userSelect = '';
+
+      if (!ctx.started) return;
+      suppressClickUntil = Date.now() + 250;
+      ctx.ghost?.remove();
+      ctx.card.classList.remove('drag-placeholder');
+
+      // Rebuild state.todos order from DOM across all priority lists
+      const byId = new Map(state.todos.map(t => [t.id, t]));
+      const nextTodos = [];
+      let movedPrio = '';
+      document.querySelectorAll('.todo-list[data-list-prio]').forEach(listEl => {
+        const prio = listEl.dataset.listPrio;
+        listEl.querySelectorAll('.todo-card[data-td-id]').forEach(cardEl => {
+          const item = byId.get(cardEl.dataset.tdId);
+          if (item) {
+            if (item.id === ctx.id && item.priority !== prio) movedPrio = prio;
+            item.priority = prio;
+            nextTodos.push(item);
+            byId.delete(item.id);
+          }
+        });
+      });
+      // Preserve any remaining items safely
+      byId.forEach(item => nextTodos.push(item));
+
+      state.todos = nextTodos;
+      saveState();
+      renderTodos();
+      showToast(movedPrio ? `已移至「${movedPrio}」並同步順序` : '已更新待辦順序並同步');
+    }
+
+    document.addEventListener('pointerup', finishTodoDrag);
+    document.addEventListener('pointercancel', finishTodoDrag);
+
+    // Prevent click-to-open-drawer right after a drag ends
+    document.addEventListener('click', e => {
+      if (Date.now() < suppressClickUntil) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+      }
+    }, true);
 
     initApp();
   </script>
