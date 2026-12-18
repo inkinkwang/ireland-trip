@@ -1275,6 +1275,8 @@
       notes: []
     };
     let remoteSha = null;
+    let cloudReady = false;
+    let lastPullTime = 0;
     let syncTimer = null;
     let syncCountdownTimer = null;
     let syncTargetTime = 0;
@@ -1318,9 +1320,10 @@
     async function fetchFromGitHub(tokenOverride) {
       const token = tokenOverride || getToken();
       if (!token) throw new Error('尚未設定 GitHub Token');
-      setSyncBadge('syncing', '🔄 載入中...');
+      setSyncBadge('syncing', '🔄 載入最新資料...');
       const url = `https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${GH_PATH}?t=${Date.now()}`;
       const res = await fetch(url, {
+        cache: 'no-store',
         headers: {
           'Authorization': `Bearer ${token}`,
           'Accept': 'application/vnd.github+json'
@@ -1336,6 +1339,8 @@
       }
       const json = await res.json();
       remoteSha = json.sha;
+      lastPullTime = Date.now();
+      cloudReady = true;
       const parsed = JSON.parse(b64DecodeUnicode(json.content));
       normalizeState(parsed);
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -1343,23 +1348,28 @@
       return state;
     }
 
-    async function pushToGitHub(retry = true) {
+    async function pushToGitHub() {
       const token = getToken();
       if (!token) return;
+      if (!cloudReady || !remoteSha) {
+        showToast('請先完成雲端最新資料載入再上傳');
+        return;
+      }
       clearTimeout(syncTimer);
       clearInterval(syncCountdownTimer);
       syncTimer = null;
       syncCountdownTimer = null;
-      setSyncBadge('syncing', '🔄 同步中...');
+      setSyncBadge('syncing', '🔄 檢查並同步...');
       state.updatedAt = new Date().toISOString();
       const body = {
         message: `Update ireland trip data (${new Date().toLocaleString('zh-TW')})`,
         content: b64EncodeUnicode(JSON.stringify(state, null, 2)),
-        sha: remoteSha || undefined
+        sha: remoteSha
       };
       try {
         const res = await fetch(`https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${GH_PATH}`, {
           method: 'PUT',
+          cache: 'no-store',
           headers: {
             'Authorization': `Bearer ${token}`,
             'Accept': 'application/vnd.github+json',
@@ -1367,20 +1377,26 @@
           },
           body: JSON.stringify(body)
         });
-        if (res.status === 409 && retry) {
-          // Refresh SHA and retry once
-          const latest = await fetch(`https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${GH_PATH}?t=${Date.now()}`, {
-            headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/vnd.github+json' }
-          });
-          if (latest.ok) {
-            const j = await latest.json();
-            remoteSha = j.sha;
-            return pushToGitHub(false);
+        if (res.status === 409) {
+          // Another device has pushed newer data! Never blindly overwrite.
+          setSyncBadge('error', '⚠️ 雲端有更新');
+          const loadLatest = confirm(
+            '偵測到其他裝置已上傳較新的雲端資料，已自動停止本次上傳以避免覆蓋！\n\n' +
+            '按「確定」立即載入雲端最新資料；\n' +
+            '按「取消」先保留目前畫面（不會覆蓋雲端）。'
+          );
+          if (loadLatest) {
+            hasPendingChanges = false;
+            await fetchFromGitHub();
+            renderAll();
+            showToast('已載入其他裝置的最新雲端資料');
           }
+          return;
         }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const saved = await res.json();
         remoteSha = saved.content?.sha || remoteSha;
+        lastPullTime = Date.now();
         hasPendingChanges = false;
         setSyncBadge('', '☁️ 已同步');
       } catch (err) {
@@ -1871,23 +1887,19 @@
       const savedToken = getToken();
       if (REQUIRE_AUTH) {
         if (savedToken) {
-          // Try instant cache render + background cloud fetch
+          // Always pull latest cloud data FIRST before allowing edits so stale cache can never overwrite
           document.getElementById('lockScreen').classList.remove('active');
           document.getElementById('appShell').classList.add('active');
           document.getElementById('btnLogout').style.display = 'flex';
-          try {
-            const cached = localStorage.getItem(STORAGE_KEY);
-            if (cached) { normalizeState(JSON.parse(cached)); renderAll(); }
-          } catch {}
+          setSyncBadge('syncing', '🔄 載入最新資料...');
           try {
             await fetchFromGitHub(savedToken);
             renderAll();
           } catch (e) {
-            // Token invalid or expired -> lock again
             localStorage.removeItem(TOKEN_KEY);
             document.getElementById('appShell').classList.remove('active');
             document.getElementById('lockScreen').classList.add('active');
-            document.getElementById('lockError').textContent = '權杖已失效，請重新輸入';
+            document.getElementById('lockError').textContent = e.message || '無法連線雲端或權杖已失效，請重新輸入';
           }
         } else {
           document.getElementById('lockScreen').classList.add('active');
@@ -1909,6 +1921,25 @@
         }
       }
     }
+
+    // Auto-pull latest cloud data when returning to an idle tab on another device (throttled to 15s)
+    async function refreshIfIdle() {
+      if (!getToken() || !cloudReady || hasPendingChanges) return;
+      if (Date.now() - lastPullTime < 15000) return;
+      const prevSha = remoteSha;
+      try {
+        await fetchFromGitHub();
+        if (remoteSha !== prevSha) {
+          renderAll();
+          showToast('已自動同步其他裝置的最新更新');
+        }
+      } catch {}
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') refreshIfIdle();
+    });
+    window.addEventListener('focus', () => refreshIfIdle());
 
     // =========================================================
     // EVENT LISTENERS
