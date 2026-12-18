@@ -210,6 +210,7 @@
       white-space: nowrap;
     }
     .sync-badge.syncing { background: #e0f2fe; color: #0369a1; border-color: #bae6fd; }
+    .sync-badge.pending { background: #fef7d6; color: #8c6200; border-color: #f3dc84; }
     .sync-badge.error { background: #fee2e2; color: #b91c1c; border-color: #fecaca; }
 
     .btn-primary {
@@ -1276,6 +1277,10 @@
     };
     let remoteSha = null;
     let syncTimer = null;
+    let syncCountdownTimer = null;
+    let syncTargetTime = 0;
+    let hasPendingChanges = false;
+    const SYNC_DELAY_MS = 60000;
     let hidePast = false;
     let onlyScheduled = false;
     let activeNoteTag = '';
@@ -1342,6 +1347,10 @@
     async function pushToGitHub(retry = true) {
       const token = getToken();
       if (!token) return;
+      clearTimeout(syncTimer);
+      clearInterval(syncCountdownTimer);
+      syncTimer = null;
+      syncCountdownTimer = null;
       setSyncBadge('syncing', '🔄 同步中...');
       state.updatedAt = new Date().toISOString();
       const body = {
@@ -1373,6 +1382,7 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const saved = await res.json();
         remoteSha = saved.content?.sha || remoteSha;
+        hasPendingChanges = false;
         setSyncBadge('', '☁️ 已同步');
       } catch (err) {
         setSyncBadge('error', '⚠️ 同步失敗');
@@ -1394,8 +1404,17 @@
     function saveState() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       if (getToken()) {
+        hasPendingChanges = true;
         clearTimeout(syncTimer);
-        syncTimer = setTimeout(() => pushToGitHub(), 400);
+        clearInterval(syncCountdownTimer);
+        syncTargetTime = Date.now() + SYNC_DELAY_MS;
+        const updatePendingLabel = () => {
+          const secs = Math.max(1, Math.ceil((syncTargetTime - Date.now()) / 1000));
+          setSyncBadge('pending', `⏳ ${secs}s 後同步`);
+        };
+        updatePendingLabel();
+        syncCountdownTimer = setInterval(updatePendingLabel, 1000);
+        syncTimer = setTimeout(() => pushToGitHub(), SYNC_DELAY_MS);
       }
     }
 
@@ -1918,14 +1937,26 @@
       openModal(mview === 'todos' ? 'todos' : mview === 'notes' ? 'notes' : 'itinerary');
     });
 
-    // Sync badge click -> pull latest
+    // Sync badge click -> push immediately if pending, otherwise pull latest
     document.getElementById('syncBadge').addEventListener('click', async () => {
+      if (hasPendingChanges) {
+        await pushToGitHub();
+        if (!hasPendingChanges) showToast('已立即上傳同步到 GitHub');
+        return;
+      }
       try {
         await fetchFromGitHub();
         renderAll();
         showToast('已從 GitHub 同步最新資料');
       } catch (e) {
         showToast(e.message || '同步失敗');
+      }
+    });
+
+    window.addEventListener('beforeunload', e => {
+      if (hasPendingChanges) {
+        e.preventDefault();
+        e.returnValue = '';
       }
     });
 
