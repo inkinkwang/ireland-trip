@@ -410,6 +410,30 @@
       .timeline-list { padding-left: 20px; }
       .timeline-list::before { left: 5px; }
       .node-dot { left: -19px; width: 9px; height: 9px; }
+      .todo-card {
+        display: grid;
+        grid-template-columns: 22px 1fr auto auto;
+        grid-template-rows: auto auto;
+        column-gap: 8px;
+        row-gap: 6px;
+        align-items: center;
+        padding: 11px 12px;
+      }
+      .todo-card-left, .todo-card-right { display: contents; }
+      .todo-card .drag-handle { grid-column: 1; grid-row: 1 / 3; margin-left: -2px; }
+      .todo-card .cat-pill { grid-column: 2; grid-row: 1; justify-self: start; }
+      .todo-card .status-pill { grid-column: 3; grid-row: 1; justify-self: end; }
+      .todo-card .chevron-right { grid-column: 4; grid-row: 1 / 3; }
+      .todo-card .todo-name {
+        grid-column: 2 / 4;
+        grid-row: 2;
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        line-height: 1.42;
+        font-size: 14.5px;
+        overflow-wrap: anywhere;
+      }
       .event-memo-preview, .note-card-body, .drawer-box, .event-title { overflow-wrap: anywhere; word-break: break-word; }
       .form-grid { grid-template-columns: 1fr; }
       .form-field input, .form-field select, .form-field textarea, .lock-input { font-size: 16px; }
