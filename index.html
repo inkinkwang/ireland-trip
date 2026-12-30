@@ -1652,7 +1652,6 @@
       document.getElementById('mnavTodos').textContent = `✅ 待辦 (${doneTotal}/${state.todos.length})`;
 
       const groups = [
-        { key: '12月底前完成', dot: '#ea580c' },
         { key: '出發前完成即可', dot: '#1e6a4f' },
         { key: '抵達後完成', dot: '#2563eb' }
       ];
@@ -1785,7 +1784,7 @@
           ${renderStatusPill(item.status, `data-drawer-cycle="itinerary:${item.id}"`)}`;
       } else if (type === 'todos') {
         topBadge = renderCatPill(item.category);
-        const prioIcon = item.priority === '12月底前完成' ? '🟠' : item.priority === '抵達後完成' ? '🔵' : '🟢';
+        const prioIcon = item.priority === '抵達後完成' ? '🔵' : '🟢';
         metaLine = `<span class="date-pill">${prioIcon} ${esc(item.priority)}</span>
           ${renderStatusPill(item.status, `data-drawer-cycle="todos:${item.id}"`)}`;
       } else {
@@ -1862,12 +1861,11 @@
           </div>
         `;
       } else if (type === 'todos') {
-        const prio = item?.priority || '12月底前完成';
+        const prio = item?.priority === '抵達後完成' ? '抵達後完成' : '出發前完成即可';
         document.getElementById('formFields').innerHTML = `
           <div class="form-field">
             <label for="fPrio">優先期限</label>
             <select id="fPrio">
-              <option value="12月底前完成" ${prio === '12月底前完成' ? 'selected' : ''}>🟠 12月底前完成</option>
               <option value="出發前完成即可" ${prio === '出發前完成即可' ? 'selected' : ''}>🟢 出發前完成即可</option>
               <option value="抵達後完成" ${prio === '抵達後完成' ? 'selected' : ''}>🔵 抵達後完成</option>
             </select>
